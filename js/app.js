@@ -256,6 +256,17 @@ function syncHostBounds() {
     return;
   }
   emuHost.classList.remove("hidden");
+  if (document.fullscreenElement && state.activeMode === "desktop") {
+    // Desktop fullscreen: game fills the whole screen
+    emuHost.style.position = "fixed";
+    emuHost.style.left = "0px";
+    emuHost.style.top = "0px";
+    emuHost.style.width = "100vw";
+    emuHost.style.height = "100vh";
+    emuHost.style.borderRadius = "0px";
+    emuHost.style.zIndex = "9000";
+    return;
+  }
   emuHost.style.position = "fixed";
   emuHost.style.left = `${rect.left}px`;
   emuHost.style.top = `${rect.top}px`;
@@ -1160,9 +1171,10 @@ async function captureScreenshot() {
 }
 
 function toggleFullscreen() {
-  const target = state.activeMode === "desktop" ? $("pc-screen-bezel") || document.documentElement : document.documentElement;
+  // Always fullscreen the whole document: the emulator iframe host lives outside the bezel,
+  // so fullscreening the bezel alone hides it (black screen).
   if (!document.fullscreenElement) {
-    target.requestFullscreen?.().catch(() => document.documentElement.requestFullscreen?.());
+    document.documentElement.requestFullscreen?.();
   } else {
     document.exitFullscreen?.();
   }
