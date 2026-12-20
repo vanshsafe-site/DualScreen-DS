@@ -242,6 +242,21 @@ function applyUiMode() {
   syncHostBounds();
 }
 
+// Rotates the whole emulator frame with CSS (so touch/stylus coords stay correct,
+// since the browser maps pointer events through the transform into the iframe).
+function applyHostRotation(w, h, left, top) {
+  const deg = Number(state.prefs.rotation) || 0;
+  const turned = deg === 90 || deg === 270;
+  const bw = turned ? h : w; // pre-rotation box is swapped for 90/270
+  const bh = turned ? w : h;
+  emuHost.style.width = `${bw}px`;
+  emuHost.style.height = `${bh}px`;
+  emuHost.style.left = `${left + (w - bw) / 2}px`;
+  emuHost.style.top = `${top + (h - bh) / 2}px`;
+  emuHost.style.transformOrigin = "50% 50%";
+  emuHost.style.transform = deg ? `rotate(${deg}deg)` : "";
+}
+
 function syncHostBounds() {
   if (!emuHost) return;
   if (!state.currentRom) {
@@ -259,19 +274,13 @@ function syncHostBounds() {
   if (document.fullscreenElement && state.activeMode === "desktop") {
     // Desktop fullscreen: game fills the whole screen
     emuHost.style.position = "fixed";
-    emuHost.style.left = "0px";
-    emuHost.style.top = "0px";
-    emuHost.style.width = "100vw";
-    emuHost.style.height = "100vh";
     emuHost.style.borderRadius = "0px";
     emuHost.style.zIndex = "9000";
+    applyHostRotation(window.innerWidth, window.innerHeight, 0, 0);
     return;
   }
   emuHost.style.position = "fixed";
-  emuHost.style.left = `${rect.left}px`;
-  emuHost.style.top = `${rect.top}px`;
-  emuHost.style.width = `${rect.width}px`;
-  emuHost.style.height = `${rect.height}px`;
+  applyHostRotation(rect.width, rect.height, rect.left, rect.top);
   emuHost.style.borderRadius = state.activeMode === "desktop" ? "10px" : "0px";
   emuHost.style.zIndex = state.activeMode === "mobile" ? "10" : "12";
 }
@@ -354,7 +363,7 @@ async function handleRomSelected(file, preloadSave = null) {
     layout: state.prefs.layout,
     hybridRatio: state.prefs.hybridRatio,
     screenGap: state.prefs.screenGap,
-    rotation: state.prefs.rotation,
+    rotation: 0,
     volume: state.prefs.volume,
     muted: state.prefs.muted,
     fastForwardRatio: state.prefs.fastForwardRatio,
@@ -411,7 +420,7 @@ async function restartWithCore(newCore) {
     layout: state.prefs.layout,
     hybridRatio: state.prefs.hybridRatio,
     screenGap: state.prefs.screenGap,
-    rotation: state.prefs.rotation,
+    rotation: 0,
     volume: state.prefs.volume,
     muted: state.prefs.muted,
     fastForwardRatio: state.prefs.fastForwardRatio,
@@ -1381,7 +1390,7 @@ function wireEvents() {
     $(id)?.addEventListener("change", (e) => {
       const deg = Number(e.target.value) || 0;
       state.prefs = savePrefs({ rotation: deg });
-      engine.setRotation(deg);
+      syncHostBounds();
       syncPrefsUI();
       toast(`Screen rotation: ${deg}°`, "info", 1400);
     });
