@@ -142,6 +142,7 @@
       let pendingHybridRatio = "2:1";
       let pendingScreenGap = "0";
       let pendingRotation = 0;
+      let pendingFrameskip = "0";
       let availableOptions = {};
       let activeOptionValues = {};
       let layoutOptionKey = null;
@@ -331,6 +332,18 @@
           try { emu.gameManager.setVariable(gapKey, val); return true; } catch (e) {}
         }
         return false;
+      }
+
+      function setFrameskip(n) {
+        pendingFrameskip = String(n ?? "0");
+        const emu = window.EJS_emulator;
+        if (!emu || !emu.gameManager) return false;
+        if (!Object.keys(availableOptions).length) parseCoreOptions();
+        const key = findOptionKey(["frameskip", "frame_skip"]);
+        if (!key) return false; // core exposes no frameskip option (e.g. melonDS)
+        const val = pickEnumValue(key, [pendingFrameskip]);
+        if (!val) return false;
+        try { emu.gameManager.setVariable(key, val); return true; } catch (e) { return false; }
       }
 
       function setRotation(deg) {
@@ -586,6 +599,7 @@
           pendingHybridRatio = cfg.hybridRatio || "2:1";
           pendingScreenGap = String(cfg.screenGap ?? "0");
           pendingRotation = Number(cfg.rotation) || 0;
+          pendingFrameskip = String(cfg.frameskip ?? "0");
           pendingSaveBytes = cfg.initialSaveBytes ? new Uint8Array(cfg.initialSaveBytes) : null;
           pendingCheats = Array.isArray(cfg.initialCheats) ? cfg.initialCheats : [];
           volume = typeof cfg.volume === "number" ? cfg.volume : 0.7;
@@ -632,7 +646,7 @@
             defaultOpts["desmume_hybrid_layout_ratio"] = pendingHybridRatio;
             defaultOpts["desmume_screens_gap"] = pendingScreenGap;
             defaultOpts["desmume_pointer_type"] = "touch";
-            defaultOpts["desmume_frameskip"] = "0";
+            defaultOpts["desmume_frameskip"] = pendingFrameskip;
             defaultOpts["desmume_use_external_bios"] = "disabled";
           } else if (pendingCore === "desmume") {
             defaultOpts["desmume_screens_layout"] = baseLayout;
@@ -640,7 +654,7 @@
             defaultOpts["desmume_hybrid_layout_ratio"] = pendingHybridRatio;
             defaultOpts["desmume_screens_gap"] = pendingScreenGap;
             defaultOpts["desmume_pointer_type"] = "touch";
-            defaultOpts["desmume_frameskip"] = "0";
+            defaultOpts["desmume_frameskip"] = pendingFrameskip;
             defaultOpts["desmume_num_cores"] = "1";
           } else if (pendingCore === "melonds") {
             const mMap = {
@@ -714,6 +728,7 @@
               setLayout(pendingLayout);
               setHybridRatio(pendingHybridRatio);
               setScreenGap(pendingScreenGap);
+              if (pendingFrameskip !== "0") setFrameskip(pendingFrameskip);
               if (pendingRotation) setRotation(pendingRotation);
               applyAudio();
               try {
@@ -765,6 +780,7 @@
         setLayout,
         setHybridRatio,
         setScreenGap,
+        setFrameskip,
         setRotation,
         setVariable: (k, v) => {
           const emu = window.EJS_emulator;
