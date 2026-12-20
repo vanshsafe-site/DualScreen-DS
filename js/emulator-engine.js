@@ -119,6 +119,10 @@ export class EmulatorEngine {
     return this.bridge ? this.bridge.setScreenGap(gap) : false;
   }
 
+  setFrameskip(n) {
+    return this.bridge ? this.bridge.setFrameskip(n) : false;
+  }
+
   setRotation(deg) {
     return this.bridge ? this.bridge.setRotation(deg) : false;
   }
