@@ -359,6 +359,7 @@ async function handleRomSelected(file, preloadSave = null) {
     muted: state.prefs.muted,
     fastForwardRatio: state.prefs.fastForwardRatio,
     smoothVideo: state.prefs.smoothVideo,
+    frameskip: state.prefs.frameskip,
     initialSaveBytes,
     initialCheats: state.cheats,
     biosFiles
@@ -415,6 +416,7 @@ async function restartWithCore(newCore) {
     muted: state.prefs.muted,
     fastForwardRatio: state.prefs.fastForwardRatio,
     smoothVideo: state.prefs.smoothVideo,
+    frameskip: state.prefs.frameskip,
     initialSaveBytes: liveSave || (await getBatterySave(state.currentRom.romId))?.bytes || null,
     initialCheats: state.cheats,
     biosFiles
@@ -931,6 +933,8 @@ function syncPrefsUI() {
   if ($("mob-hybrid-ratio")) $("mob-hybrid-ratio").value = state.prefs.hybridRatio;
   if ($("pc-screen-gap")) $("pc-screen-gap").value = String(state.prefs.screenGap);
   if ($("mob-screen-gap")) $("mob-screen-gap").value = String(state.prefs.screenGap);
+  if ($("pc-frameskip")) $("pc-frameskip").value = String(state.prefs.frameskip);
+  if ($("mob-frameskip")) $("mob-frameskip").value = String(state.prefs.frameskip);
   if ($("pc-rotation-select")) $("pc-rotation-select").value = String(state.prefs.rotation);
   if ($("mob-rotation-select")) $("mob-rotation-select").value = String(state.prefs.rotation);
 
@@ -1347,6 +1351,17 @@ function wireEvents() {
       engine.setHybridRatio(ratio);
       syncPrefsUI();
       toast(`Hybrid ratio: ${ratio}`, "info", 1400);
+    });
+  });
+
+  // Frameskip
+  ["pc-frameskip", "mob-frameskip"].forEach((id) => {
+    $(id)?.addEventListener("change", (e) => {
+      const n = e.target.value;
+      state.prefs = savePrefs({ frameskip: n });
+      const ok = engine.setFrameskip(n);
+      syncPrefsUI();
+      toast(ok || !state.currentRom ? `Frameskip: ${n}` : "Saved, but this core has no frameskip option (use DeSmuME)", ok ? "info" : "warn", 2600);
     });
   });
 
