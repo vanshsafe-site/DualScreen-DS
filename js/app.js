@@ -1495,6 +1495,29 @@ function wireEvents() {
   });
 
   // Resize & Orientation tracking for seamless live iframe positioning
+  // Keep the emulator frame glued to its mount live (sidebar toggles, layout changes,
+  // panel animations, etc.): ResizeObserver for size + rAF check for position moves.
+  ["pc-screen-mount", "mob-screen-mount", "pc-screen-bezel"].forEach((id) => {
+    const el = $(id);
+    if (el && typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(() => syncHostBounds()).observe(el);
+    }
+  });
+  (function watchHostBounds() {
+    if (state.currentRom) {
+      const t = state.activeMode === "mobile" ? $("mob-screen-mount") : $("pc-screen-mount");
+      if (t) {
+        const r = t.getBoundingClientRect();
+        const key = `${state.activeMode}|${Math.round(r.left)}|${Math.round(r.top)}|${Math.round(r.width)}|${Math.round(r.height)}|${state.prefs.rotation}|${!!document.fullscreenElement}|${innerWidth}x${innerHeight}`;
+        if (key !== watchHostBounds._k) {
+          watchHostBounds._k = key;
+          syncHostBounds();
+        }
+      }
+    }
+    requestAnimationFrame(watchHostBounds);
+  })();
+
   window.addEventListener("resize", () => {
     applyUiMode();
     syncHostBounds();
