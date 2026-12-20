@@ -1,0 +1,11 @@
+{
+  "name": "DualScreen DS Emulator",
+  "short_name": "DualScreen DS",
+  "description": "Browser-based Nintendo DS emulator with separate PC Studio and Mobile Handheld UIs, ROM upload, and portable .sav export/import.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#070a0f",
+  "theme_color": "#10b981",
+  "categories": ["games", "entertainment"]
+}

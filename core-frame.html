@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>DualScreen Core</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #05070b;
+      color: #e2e8f0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+    #game {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    /* Completely hide EmulatorJS built-in chrome so parent PC & Mobile UIs own the experience */
+    .ejs_menu_bar,
+    .ejs_menu_button,
+    .ejs_virtualGamepad_parent,
+    .ejs_virtualGamepad_open,
+    .ejs_context_menu,
+    .ejs_ad_iframe,
+    .ejs_popup_container {
+      display: none !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+    /* Keep canvas crisp, centered, and touch-interactive (DS bottom screen stylus!) */
+    .ejs_game {
+      width: 100% !important;
+      height: 100% !important;
+      background: #05070b !important;
+    }
+    .ejs_canvas_parent {
+      width: 100% !important;
+      height: 100% !important;
+      display: flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+    }
+    .ejs_canvas {
+      max-width: 100% !important;
+      max-height: 100% !important;
+      object-fit: contain !important;
+      touch-action: none !important;
+      cursor: crosshair;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+    body.smooth-video .ejs_canvas {
+      image-rendering: auto !important;
+    }
+    /* Hide EmulatorJS start overlay since we auto-start seamlessly */
+    .ejs_start_button,
+    .ejs_start_button_border {
+      display: none !important;
+    }
+    #boot-overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: radial-gradient(circle at 50% 40%, #101827 0%, #05070b 75%);
+      z-index: 9999;
+      transition: opacity 0.25s ease;
+    }
+    #boot-overlay.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .spinner {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      border: 3px solid rgba(16, 185, 129, 0.2);
+      border-top-color: #10b981;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #boot-status {
+      font-size: 13px;
+      letter-spacing: 0.04em;
+      color: #94a3b8;
+      text-align: center;
+      padding: 0 18px;
+    }
+    #boot-error {
+      max-width: 380px;
+      padding: 12px 16px;
+      border-radius: 10px;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #fca5a5;
+      font-size: 12.5px;
+      line-height: 1.45;
+      text-align: center;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="boot-overlay">
+    <div class="spinner" id="boot-spinner"></div>
+    <div id="boot-status">Initializing DS engine…</div>
+    <div id="boot-error"></div>
+  </div>
+  <div id="game"></div>
+
+  <script>
+    (function () {
+      const bootOverlay = document.getElementById("boot-overlay");
+      const bootStatus = document.getElementById("boot-status");
+      const bootError = document.getElementById("boot-error");
+      const bootSpinner = document.getElementById("boot-spinner");
+
+      let currentRomBlobUrl = null;
+      let currentBiosBlobUrls = [];
+      let started = false;
+      let isPaused = false;
+      let isMuted = false;
+      let volume = 0.7;
+      let fastForward = false;
+      let fastForwardRatio = 2.0;
+      let pendingSaveBytes = null;
+      let pendingCheats = [];
+      let pendingCore = "desmume2015";
+      let pendingLayout = "hybrid/top";
+      let pendingHybridRatio = "2:1";
+      let pendingScreenGap = "0";
+      let pendingRotation = 0;
+      let availableOptions = {};
+      let activeOptionValues = {};
+      let layoutOptionKey = null;
+      let fpsTimer = null;
+      let lastFrameCount = 0;
+      let lastFpsTime = performance.now();
+      let autosaveTimer = null;
+
+      function emit(type, payload) {
+        try {
+          window.parent.postMessage({ source: "dualscreen-core", type, payload }, "*");
+        } catch (err) {
+          console.warn("postMessage error:", err);
+        }
+      }
+
+      function showError(msg) {
+        bootSpinner.style.display = "none";
+        bootStatus.textContent = "Failed to start core";
+        bootError.style.display = "block";
+        bootError.textContent = msg;
+        emit("error", { message: msg });
+      }
+
+      function parseCoreOptions() {
+        const emu = window.EJS_emulator;
+        if (!emu || !emu.gameManager) return {};
+        let raw = "";
+        try {
+          raw = emu.gameManager.getCoreOptions() || "";
+        } catch (e) {
+          return {};
+        }
+        const opts = {};
+        for (const line of raw.split("\n")) {
+          const trimmed = line.trim();
+          if (!trimmed || !trimmed.includes(";")) continue;
+          const [key, rest] = trimmed.split(";").map((s) => s.trim());
+          if (!key || !rest) continue;
+          const values = rest.split("|").map((v) => v.trim()).filter(Boolean);
+          if (values.length) {
+            opts[key] = values;
+          }
+        }
+        availableOptions = opts;
+        // Find screen layout option key dynamically across desmume2015, desmume, melonds
+        const candidateKeys = Object.keys(opts).filter((k) =>
+          k.toLowerCase().includes("screen_layout")
+        );
+        layoutOptionKey = candidateKeys[0] || null;
+        return opts;
+      }
+
+      function findOptionKey(keywords) {
+        const keys = Object.keys(availableOptions);
+        for (const kw of keywords) {
+          const hit = keys.find((k) => k.toLowerCase().includes(kw));
+          if (hit) return hit;
+        }
+        return null;
+      }
+
+      function pickEnumValue(key, terms) {
+        const vals = availableOptions[key];
+        if (!vals || !vals.length) return null;
+        const lower = vals.map((v) => v.toLowerCase());
+        for (const t of terms) {
+          const exact = lower.findIndex((v) => v === t);
+          if (exact !== -1) return vals[exact];
+        }
+        for (const t of terms) {
+          const partial = lower.findIndex((v) => v.includes(t));
+          if (partial !== -1) return vals[partial];
+        }
+        return null;
+      }
+
+      function resolveLayoutValue(mode) {
+        if (!layoutOptionKey || !availableOptions[layoutOptionKey]) return null;
+        if (mode === "top/bottom") return pickEnumValue(layoutOptionKey, ["top/bottom", "vertical", "top-bottom"]);
+        if (mode === "bottom/top") return pickEnumValue(layoutOptionKey, ["bottom/top", "bottom-top"]);
+        if (mode === "left/right") return pickEnumValue(layoutOptionKey, ["left/right", "side by side", "horizontal", "left-right"]);
+        if (mode === "right/left") return pickEnumValue(layoutOptionKey, ["right/left", "right-left"]);
+        if (mode === "hybrid/top" || mode === "hybrid/top-both") {
+          return pickEnumValue(layoutOptionKey, ["hybrid/top", "hybrid top", "hybrid_top"]);
+        }
+        if (mode === "hybrid/bottom" || mode === "hybrid/bottom-both") {
+          return pickEnumValue(layoutOptionKey, ["hybrid/bottom", "hybrid bottom", "hybrid_bottom"]);
+        }
+        if (mode === "top only") return pickEnumValue(layoutOptionKey, ["top only", "top"]);
+        if (mode === "bottom only") return pickEnumValue(layoutOptionKey, ["bottom only", "bottom"]);
+        if (mode === "quick switch") return pickEnumValue(layoutOptionKey, ["quick switch", "quick_switch", "single"]);
+        return pickEnumValue(layoutOptionKey, [String(mode).toLowerCase()]);
+      }
+
+      function applyHybridSideMode(mode) {
+        const emu = window.EJS_emulator;
+        if (!emu || !emu.gameManager) return;
+        const showBoth = mode === "hybrid/top-both" || mode === "hybrid/bottom-both";
+
+        // DeSmuME / DeSmuME 2015
+        const desShowBothKey = findOptionKey(["hybrid_showboth_screens", "showboth_screens"]);
+        if (desShowBothKey) {
+          const val = pickEnumValue(desShowBothKey, showBoth ? ["enabled", "on", "true"] : ["disabled", "off", "false"]);
+          if (val) {
+            try { emu.gameManager.setVariable(desShowBothKey, val); } catch (e) {}
+          }
+        }
+        // Keep the big screen always on the left cleanly in DeSmuME hybrid
+        const desDualKey = findOptionKey(["hybrid_layout_scale", "hybrid_cursor_always_smallscreen"]);
+        if (desDualKey && desDualKey.includes("cursor_always_smallscreen")) {
+          const val = pickEnumValue(desDualKey, ["enabled"]);
+          if (val) { try { emu.gameManager.setVariable(desDualKey, val); } catch (e) {} }
+        }
+
+        // melonDS
+        const melonSmallKey = findOptionKey(["hybrid_small_screen"]);
+        if (melonSmallKey) {
+          let terms;
+          if (showBoth) terms = ["both"];
+          else if (mode === "hybrid/top") terms = ["bottom", "duplicate", "both"];
+          else terms = ["top", "duplicate", "both"];
+          const val = pickEnumValue(melonSmallKey, terms);
+          if (val) {
+            try { emu.gameManager.setVariable(melonSmallKey, val); } catch (e) {}
+          }
+        }
+      }
+
+      function setLayout(mode) {
+        pendingLayout = mode;
+        const emu = window.EJS_emulator;
+        if (!emu || !emu.gameManager) return false;
+        if (!layoutOptionKey) parseCoreOptions();
+        if (!layoutOptionKey) return false;
+        const val = resolveLayoutValue(mode);
+        if (!val) return false;
+        try {
+          emu.gameManager.setVariable(layoutOptionKey, val);
+          activeOptionValues[layoutOptionKey] = val;
+          if (String(mode).startsWith("hybrid/")) {
+            applyHybridSideMode(mode);
+            setHybridRatio(pendingHybridRatio);
+          }
+          return true;
+        } catch (err) {
+          console.warn("setLayout error:", err);
+          return false;
+        }
+      }
+
+      function setHybridRatio(ratio) {
+        pendingHybridRatio = ratio || "2:1";
+        const emu = window.EJS_emulator;
+        if (!emu || !emu.gameManager) return false;
+        if (!Object.keys(availableOptions).length) parseCoreOptions();
+
+        // DeSmuME uses desmume_hybrid_layout_ratio ("3:1" | "2:1")
+        // melonDS uses melonds_hybrid_ratio ("2:1" | "3:1")
+        const ratioKey = findOptionKey(["hybrid_layout_ratio", "hybrid_ratio"]);
+        if (ratioKey) {
+          const val = pickEnumValue(ratioKey, [String(pendingHybridRatio).toLowerCase()]);
+          if (val) {
+            try { emu.gameManager.setVariable(ratioKey, val); return true; } catch (e) {}
+          }
+        }
+        // Fallback: some builds use hybrid_layout_scale ("1" | "3")
+        const scaleKey = findOptionKey(["hybrid_layout_scale"]);
+        if (scaleKey) {
+          const val = pickEnumValue(scaleKey, pendingHybridRatio === "3:1" ? ["3"] : ["1", "2"]);
+          if (val) {
+            try { emu.gameManager.setVariable(scaleKey, val); return true; } catch (e) {}
+          }
+        }
+        return false;
+      }
+
+      function setScreenGap(gap) {
+        pendingScreenGap = String(gap ?? "0");
+        const emu = window.EJS_emulator;
+        if (!emu || !emu.gameManager) return false;
+        if (!Object.keys(availableOptions).length) parseCoreOptions();
+        const gapKey = findOptionKey(["screens_gap", "screen_gap"]);
+        if (!gapKey) return false;
+        const val = pickEnumValue(gapKey, [pendingScreenGap]);
+        if (val) {
+          try { emu.gameManager.setVariable(gapKey, val); return true; } catch (e) {}
+        }
+        return false;
+      }
+
+      function setRotation(deg) {
+        pendingRotation = Number(deg) || 0;
+        const emu = window.EJS_emulator;
+        if (!emu || !emu.gameManager) return false;
+        // RetroArch video_rotation: 0=0°, 1=90°, 2=180°, 3=270°
+        const code = pendingRotation === 90 ? 1 : pendingRotation === 180 ? 2 : pendingRotation === 270 ? 3 : 0;
+        try {
+          emu.gameManager.setVideoRotation(code);
+          return true;
+        } catch (err) {
+          console.warn("setRotation error:", err);
+          return false;
+        }
+      }
+
+      function applyAudio() {
+        const emu = window.EJS_emulator;
+        if (!emu) return;
+        try {
+          const target = isMuted ? 0 : Math.max(0, Math.min(1, volume));
+          emu.volume = target;
+          if (typeof emu.setVolume === "function") {
+            emu.setVolume(target);
+          }
+          if (emu.Module && emu.Module.AL && emu.Module.AL.currentCtx) {
+            const ctx = emu.Module.AL.currentCtx;
+            if (ctx.gain && ctx.gain.gain) {
+              ctx.gain.gain.value = target;
+            }
+          }
+        } catch (err) {}
+      }
+
+      function getSaveBytes() {
+        const emu = window.EJS_emulator;
+        if (!emu || !emu.gameManager) return null;
+        try {
+          const bytes = emu.gameManager.getSaveFile(true);
+          if (!bytes || !bytes.length) return null;
+          return new Uint8Array(bytes);
+        } catch (err) {
+          console.warn("getSaveBytes error:", err);
+          return null;
+        }
+      }
+
+      function getSavePath() {
+        const emu = window.EJS_emulator;
+        if (!emu || !emu.gameManager) return null;
+        try {
+          return emu.gameManager.getSaveFilePath() || null;
+        } catch (err) {
+          return null;
+        }
+      }
+
+      function injectSaveBytes(uint8, shouldRestart) {
+        const emu = window.EJS_emulator;
+        if (!emu || !emu.gameManager || !uint8 || !uint8.length) return false;
+        try {
+          const savePath = emu.gameManager.getSaveFilePath();
+          if (!savePath) return false;
+          emu.gameManager.writeFile(savePath, new Uint8Array(uint8));
+          emu.gameManager.loadSaveFiles();
+          if (emu.gameManager.FS && emu.gameManager.FS.syncfs) {
+            emu.gameManager.FS.syncfs(false, () => {});
+          }
+          if (shouldRestart) {
+            emu.gameManager.restart();
+          }
+          return true;
+        } catch (err) {
+          console.warn("injectSaveBytes error:", err);
+          return false;
+        }
+      }
+
+      function getStateBytes() {
+        const emu = window.EJS_emulator;
+        if (!emu || !emu.gameManager) return null;
+        try {
+          if (!emu.gameManager.supportsStates()) return null;
+          const bytes = emu.gameManager.getState();
+          return bytes ? new Uint8Array(bytes) : null;
+        } catch (err) {
+          console.warn("getStateBytes error:", err);
+          return null;
+        }
+      }
+
+      function loadStateBytes(uint8) {
+        const emu = window.EJS_emulator;
+        if (!emu || !emu.gameManager || !uint8 || !uint8.length) return false;
+        try {
+          emu.gameManager.loadState(new Uint8Array(uint8));
+          return true;
+        } catch (err) {
+          console.warn("loadStateBytes error:", err);
+          return false;
+        }
+      }
+
+      async function takeScreenshot() {
+        const emu = window.EJS_emulator;
+        if (!emu || !emu.gameManager) return null;
+        try {
+          const png = await emu.gameManager.screenshot();
+          return png ? new Uint8Array(png) : null;
+        } catch (err) {
+          // Fallback to canvas.toDataURL
+          const canvas = document.querySelector(".ejs_canvas");
+          if (!canvas) return null;
+          const dataUrl = canvas.toDataURL("image/png");
+          const bin = atob(dataUrl.split(",")[1]);
+          const arr = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          return arr;
+        }
+      }
+
+      function setFastForward(active, ratio) {
+        if (typeof ratio === "number" && ratio > 1) {
+          fastForwardRatio = ratio;
+        }
+        fastForward = !!active;
+        const emu = window.EJS_emulator;
+        if (!emu || !emu.gameManager) return;
+        try {
+          emu.gameManager.setFastForwardRatio(fastForwardRatio);
+          emu.gameManager.toggleFastForward(fastForward ? 1 : 0);
+        } catch (err) {}
+      }
+
+      function setPaused(paused) {
+        isPaused = !!paused;
+        const emu = window.EJS_emulator;
+        if (!emu || !emu.gameManager) return;
+        try {
+          emu.gameManager.toggleMainLoop(isPaused ? 0 : 1);
+          emit("pauseState", { paused: isPaused });
+        } catch (err) {}
+      }
+
+      function restartGame() {
+        const emu = window.EJS_emulator;
+        if (!emu || !emu.gameManager) return;
+        try {
+          emu.gameManager.restart();
+          if (isPaused) setPaused(false);
+        } catch (err) {}
+      }
+
+      function sendInput(buttonId, value) {
+        const emu = window.EJS_emulator;
+        if (!emu || !emu.gameManager || !started) return;
+        try {
+          emu.gameManager.simulateInput(0, buttonId, value ? 1 : 0);
+        } catch (err) {}
+      }
+
+      function applyCheats(cheats) {
+        pendingCheats = Array.isArray(cheats) ? cheats : [];
+        const emu = window.EJS_emulator;
+        if (!emu || !emu.gameManager || !started) return false;
+        try {
+          emu.gameManager.resetCheat();
+          for (let i = 0; i < pendingCheats.length; i++) {
+            const c = pendingCheats[i];
+            if (!c || !c.code) continue;
+            emu.gameManager.setCheat(i, c.enabled ? 1 : 0, String(c.code));
+          }
+          return true;
+        } catch (err) {
+          console.warn("applyCheats error:", err);
+          return false;
+        }
+      }
+
+      function setSmoothVideo(smooth) {
+        document.body.classList.toggle("smooth-video", !!smooth);
+      }
+
+      function startTelemetry() {
+        if (fpsTimer) clearInterval(fpsTimer);
+        lastFpsTime = performance.now();
+        lastFrameCount = 0;
+        fpsTimer = setInterval(() => {
+          const emu = window.EJS_emulator;
+          if (!emu || !emu.gameManager || !started || isPaused) {
+            emit("telemetry", { fps: 0, paused: isPaused, fastForward });
+            return;
+          }
+          try {
+            const now = performance.now();
+            const frame = emu.gameManager.getFrameNum();
+            const dt = (now - lastFpsTime) / 1000;
+            const fps = dt > 0 ? Math.max(0, Math.round((frame - lastFrameCount) / dt)) : 0;
+            lastFrameCount = frame;
+            lastFpsTime = now;
+            emit("telemetry", { fps, paused: isPaused, fastForward });
+          } catch (e) {}
+        }, 1000);
+
+        if (autosaveTimer) clearInterval(autosaveTimer);
+        autosaveTimer = setInterval(() => {
+          if (!started || isPaused) return;
+          const bytes = getSaveBytes();
+          if (bytes && bytes.length > 0) {
+            emit("autoSave", { bytes });
+          }
+        }, 25000);
+      }
+
+      function stopAll() {
+        if (fpsTimer) clearInterval(fpsTimer);
+        if (autosaveTimer) clearInterval(autosaveTimer);
+        try {
+          const emu = window.EJS_emulator;
+          if (emu && emu.gameManager && started) {
+            const bytes = getSaveBytes();
+            if (bytes && bytes.length) {
+              emit("autoSave", { bytes });
+            }
+          }
+        } catch (e) {}
+        try {
+          if (window.EJS_emulator && typeof window.EJS_emulator.exit === "function") {
+            window.EJS_emulator.exit();
+          }
+        } catch (e) {}
+        if (currentRomBlobUrl) {
+          URL.revokeObjectURL(currentRomBlobUrl);
+          currentRomBlobUrl = null;
+        }
+        currentBiosBlobUrls.forEach((u) => URL.revokeObjectURL(u));
+        currentBiosBlobUrls = [];
+      }
+
+      function bootEmulator(cfg) {
+        try {
+          pendingCore = cfg.core || "desmume2015";
+          pendingLayout = cfg.layout || "top/bottom";
+          pendingHybridRatio = cfg.hybridRatio || "2:1";
+          pendingScreenGap = String(cfg.screenGap ?? "0");
+          pendingRotation = Number(cfg.rotation) || 0;
+          pendingSaveBytes = cfg.initialSaveBytes ? new Uint8Array(cfg.initialSaveBytes) : null;
+          pendingCheats = Array.isArray(cfg.initialCheats) ? cfg.initialCheats : [];
+          volume = typeof cfg.volume === "number" ? cfg.volume : 0.7;
+          isMuted = !!cfg.muted;
+          fastForwardRatio = typeof cfg.fastForwardRatio === "number" ? cfg.fastForwardRatio : 2.0;
+          setSmoothVideo(!!cfg.smoothVideo);
+
+          bootStatus.textContent = `Loading ${pendingCore} WASM core & ROM…`;
+
+          // Create Blob URL from uploaded File or Uint8Array
+          if (cfg.romFile instanceof Blob) {
+            currentRomBlobUrl = URL.createObjectURL(cfg.romFile);
+          } else if (cfg.romBytes) {
+            const blob = new Blob([cfg.romBytes], { type: "application/octet-stream" });
+            currentRomBlobUrl = URL.createObjectURL(blob);
+          } else {
+            throw new Error("No ROM data supplied to emulator core.");
+          }
+
+          // Optional BIOS files for melonDS / custom boot
+          const externalFiles = {};
+          if (cfg.biosFiles && typeof cfg.biosFiles === "object") {
+            for (const [name, data] of Object.entries(cfg.biosFiles)) {
+              if (!data) continue;
+              const blob = data instanceof Blob ? data : new Blob([data], { type: "application/octet-stream" });
+              const url = URL.createObjectURL(blob);
+              currentBiosBlobUrls.push(url);
+              externalFiles[`/home/web_user/retroarch/userdata/system/${name}`] = url;
+              externalFiles[`/${name}`] = url;
+            }
+          }
+
+          // Default core options for smooth NDS play on both PC & mobile
+          const defaultOpts = {};
+          const isHybrid = String(pendingLayout).startsWith("hybrid/");
+          const baseLayout = isHybrid
+            ? (pendingLayout.includes("bottom") ? "hybrid/bottom" : "hybrid/top")
+            : pendingLayout;
+          const showBoth = pendingLayout.endsWith("-both");
+
+          if (pendingCore === "desmume2015") {
+            defaultOpts["desmume_screens_layout"] = baseLayout;
+            defaultOpts["desmume_hybrid_showboth_screens"] = showBoth ? "enabled" : "disabled";
+            defaultOpts["desmume_hybrid_layout_ratio"] = pendingHybridRatio;
+            defaultOpts["desmume_screens_gap"] = pendingScreenGap;
+            defaultOpts["desmume_pointer_type"] = "touch";
+            defaultOpts["desmume_frameskip"] = "0";
+            defaultOpts["desmume_use_external_bios"] = "disabled";
+          } else if (pendingCore === "desmume") {
+            defaultOpts["desmume_screens_layout"] = baseLayout;
+            defaultOpts["desmume_hybrid_showboth_screens"] = showBoth ? "enabled" : "disabled";
+            defaultOpts["desmume_hybrid_layout_ratio"] = pendingHybridRatio;
+            defaultOpts["desmume_screens_gap"] = pendingScreenGap;
+            defaultOpts["desmume_pointer_type"] = "touch";
+            defaultOpts["desmume_frameskip"] = "0";
+            defaultOpts["desmume_num_cores"] = "1";
+          } else if (pendingCore === "melonds") {
+            const mMap = {
+              "top/bottom": "Top/Bottom",
+              "bottom/top": "Bottom/Top",
+              "left/right": "Left/Right",
+              "right/left": "Right/Left",
+              "hybrid/top": "Hybrid Top",
+              "hybrid/bottom": "Hybrid Bottom",
+              "top only": "Top Only",
+              "bottom only": "Bottom Only",
+              "quick switch": "Top Only"
+            };
+            defaultOpts["melonds_screen_layout"] = mMap[baseLayout] || "Top/Bottom";
+            defaultOpts["melonds_hybrid_small_screen"] = showBoth ? "Both" : (baseLayout === "hybrid/bottom" ? "Top" : "Bottom");
+            defaultOpts["melonds_hybrid_ratio"] = pendingHybridRatio;
+            defaultOpts["melonds_screen_gap"] = pendingScreenGap;
+            defaultOpts["melonds_touch_mode"] = "Touch";
+            defaultOpts["melonds_boot_directly"] = "enabled";
+            if (cfg.biosFiles && cfg.biosFiles["bios7.bin"] && cfg.biosFiles["bios9.bin"] && cfg.biosFiles["firmware.bin"]) {
+              defaultOpts["melonds_use_fw_settings"] = "enabled";
+            }
+          }
+
+          window.EJS_player = "#game";
+          window.EJS_core = pendingCore;
+          window.EJS_gameName = (cfg.romName || "nds-game").replace(/\.(nds|dsi|zip|7z)$/i, "");
+          window.EJS_gameID = cfg.gameId || window.EJS_gameName;
+          window.EJS_gameUrl = currentRomBlobUrl;
+          window.EJS_pathtodata = "https://cdn.emulatorjs.org/stable/data/";
+          window.EJS_color = "#10b981";
+          window.EJS_backgroundColor = "#05070b";
+          window.EJS_startOnLoaded = true;
+          window.EJS_threads = false;
+          window.EJS_disableDatabases = true;
+          window.EJS_disableLocalStorage = true;
+          window.EJS_disableAutoLang = false;
+          window.EJS_language = "en-US";
+          window.EJS_volume = isMuted ? 0 : volume;
+          window.EJS_noAutoFocus = false;
+          window.EJS_defaultOptions = defaultOpts;
+          if (Object.keys(externalFiles).length > 0) {
+            window.EJS_externalFiles = externalFiles;
+          }
+
+          // Disable EmulatorJS hardcoded keyboard defaults so the parent's live custom keymap
+          // owns 100% of keyboard input (allows instant mid-game rebinding with zero double-triggers!)
+          window.EJS_defaultControls = { 0: {}, 1: {}, 2: {}, 3: {} };
+          if (pendingCheats.length > 0) {
+            window.EJS_cheats = pendingCheats.map((c) => [c.name || "Cheat", String(c.code)]);
+          }
+
+          window.EJS_ready = function () {
+            bootStatus.textContent = "Core ready — booting cartridge…";
+            emit("ready", { core: pendingCore });
+          };
+
+          window.EJS_onGameStart = function () {
+            started = true;
+            // Apply pre-loaded / imported save BEFORE player interacts!
+            if (pendingSaveBytes && pendingSaveBytes.length > 0) {
+              const ok = injectSaveBytes(pendingSaveBytes, true);
+              pendingSaveBytes = null;
+              if (ok) {
+                emit("saveLoadedOnBoot", { size: ok });
+              }
+            }
+
+            setTimeout(() => {
+              parseCoreOptions();
+              setLayout(pendingLayout);
+              setHybridRatio(pendingHybridRatio);
+              setScreenGap(pendingScreenGap);
+              if (pendingRotation) setRotation(pendingRotation);
+              applyAudio();
+              try {
+                window.EJS_emulator?.gameManager?.setKeyboardEnabled(false);
+              } catch (e) {}
+              if (pendingCheats.length > 0) {
+                applyCheats(pendingCheats);
+              }
+              bootOverlay.classList.add("hidden");
+              startTelemetry();
+              emit("started", {
+                core: pendingCore,
+                savePath: getSavePath(),
+                options: availableOptions,
+                layoutKey: layoutOptionKey
+              });
+            }, 350);
+          };
+
+          window.EJS_onSaveSave = function () {
+            const bytes = getSaveBytes();
+            if (bytes && bytes.length) {
+              emit("autoSave", { bytes });
+            }
+          };
+
+          const loader = document.createElement("script");
+          loader.src = "https://cdn.emulatorjs.org/stable/data/loader.js";
+          loader.onerror = () => {
+            showError("Could not download EmulatorJS from cdn.emulatorjs.org. Check your internet connection or firewall and try again.");
+          };
+          document.body.appendChild(loader);
+
+          // Safety timeout message if ROM is huge (e.g. 512MB Pokemon Black 2 hack)
+          setTimeout(() => {
+            if (!started) {
+              bootStatus.textContent = "Still loading — large DS ROMs (256–512 MB) can take 10–25 seconds to unpack into WebAssembly memory…";
+            }
+          }, 9000);
+        } catch (err) {
+          showError(err && err.message ? err.message : String(err));
+        }
+      }
+
+      // Expose fast same-origin bridge for parent UI
+      window.DSBridge = {
+        boot: bootEmulator,
+        input: sendInput,
+        setLayout,
+        setHybridRatio,
+        setScreenGap,
+        setRotation,
+        setVariable: (k, v) => {
+          const emu = window.EJS_emulator;
+          if (!emu || !emu.gameManager) return false;
+          try {
+            emu.gameManager.setVariable(k, v);
+            activeOptionValues[k] = v;
+            return true;
+          } catch (e) { return false; }
+        },
+        getOptions: () => ({ options: availableOptions, layoutKey: layoutOptionKey, active: activeOptionValues }),
+        setFastForward,
+        setPaused,
+        restart: restartGame,
+        setMuted: (m) => { isMuted = !!m; applyAudio(); },
+        setVolume: (v) => { volume = v; applyAudio(); },
+        setSmoothVideo,
+        applyCheats,
+        getSaveBytes,
+        getSavePath,
+        injectSaveBytes,
+        getStateBytes,
+        loadStateBytes,
+        takeScreenshot,
+        stop: stopAll,
+        isStarted: () => started,
+        isPaused: () => isPaused,
+        isFastForward: () => fastForward
+      };
+
+      // Forward keyboard events from inside the iframe (e.g. after clicking DS touch screen)
+      // to the parent live custom keybind controller so rebinds take effect instantaneously!
+      window.addEventListener("keydown", (e) => {
+        try {
+          if (window.parent && typeof window.parent.DSKeyEvent === "function") {
+            if (window.parent.DSKeyEvent(e, true)) {
+              e.stopImmediatePropagation();
+            }
+          }
+        } catch (err) {}
+      }, true);
+      window.addEventListener("keyup", (e) => {
+        try {
+          if (window.parent && typeof window.parent.DSKeyEvent === "function") {
+            if (window.parent.DSKeyEvent(e, false)) {
+              e.stopImmediatePropagation();
+            }
+          }
+        } catch (err) {}
+      }, true);
+      window.addEventListener("blur", () => {
+        try { window.parent?.DSKeyReleaseAll?.(); } catch (err) {}
+      });
+
+      window.addEventListener("beforeunload", stopAll);
+      emit("bridgeReady", {});
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#070a0f" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>DualScreen DS — Browser Nintendo DS Emulator</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/tokens.css" />
+  <link rel="stylesheet" href="css/desktop.css" />
+  <link rel="stylesheet" href="css/mobile.css" />
+  <link rel="stylesheet" href="css/modals.css" />
+</head>
+<body class="mode-desktop">
+  <!-- Hidden Shared File Inputs -->
+  <input id="rom-file-input" type="file" accept=".nds,.dsi,.zip,.7z" hidden />
+  <input id="sav-file-input" type="file" accept=".sav,.srm,.dsv" hidden />
+  <input id="state-file-input" type="file" accept=".state" hidden />
+  <input id="cht-file-input" type="file" accept=".cht,.txt" hidden />
+  <input id="bios-file-input" type="file" accept=".bin,.zip" multiple hidden />
+
+  <!-- Persistent Emulator Viewport Host (never reloads when toggling PC <-> Mobile UI!) -->
+  <div id="emulator-host" class="hidden"></div>
+
+  <!-- ===================================================================== -->
+  <!--                     DEDICATED PC STUDIO SHELL                         -->
+  <!-- ===================================================================== -->
+  <div id="desktop-shell" class="desktop-only">
+    <header class="pc-topbar">
+      <div class="pc-brand">
+        <div class="pc-brand-mark"><span></span><span></span></div>
+        <div>
+          <div class="pc-brand-title">DualScreen DS</div>
+          <div class="pc-brand-sub">WebAssembly Studio</div>
+        </div>
+      </div>
+
+      <!-- Loaded Cartridge Pill -->
+      <div id="pc-cart-chip" class="pc-cart-chip hidden">
+        <div id="pc-cart-icon"></div>
+        <div class="pc-cart-meta">
+          <div id="pc-cart-title" class="pc-cart-title">—</div>
+          <div class="pc-cart-sub">
+            <span id="pc-live-dot" class="status-dot"></span>
+            <span id="pc-cart-code">NDS</span>
+            <span>·</span>
+            <span id="pc-cart-core" style="color:#34d399">DeSmuME 2015</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="pc-topbar-actions">
+        <button id="pc-btn-open-rom" class="pc-btn pc-btn-primary">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 16V4m0 0L8 8m4-4 4 4M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>
+          Open ROM
+        </button>
+        <button id="pc-btn-import-sav" class="pc-btn" title="Import .sav, .srm, or DeSmuME .dsv save">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M12 11v6m0-6-2.5 2.5M12 11l2.5 2.5"/></svg>
+          Import Save
+        </button>
+        <button id="pc-btn-dl-sav" class="pc-btn" data-requires-rom disabled title="Download raw .sav file (Ctrl+S)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M12 17v-6m0 6-2.5-2.5M12 17l2.5-2.5"/></svg>
+          Download .sav
+        </button>
+
+        <div class="pc-divider"></div>
+
+        <!-- Manual UI Mode Switcher -->
+        <div class="segmented" title="Switch between PC Studio and Mobile Handheld UI">
+          <button data-ui-mode="auto">Auto</button>
+          <button data-ui-mode="desktop">PC</button>
+          <button data-ui-mode="mobile">Mobile</button>
+        </div>
+
+        <button id="pc-btn-fullscreen" class="pc-btn pc-btn-icon" title="Fullscreen">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+        </button>
+        <button id="pc-btn-inspector" class="pc-btn pc-btn-icon active" title="Toggle Inspector Sidebar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="pc-workspace">
+      <main class="pc-stage">
+        <!-- HOME / LAUNCHER -->
+        <section id="pc-home" class="pc-home">
+          <div id="pc-drop-card" class="pc-drop-card">
+            <div class="pc-hero-eyebrow">
+              <span class="badge badge-emerald">WASM Powered</span>
+              <span class="badge badge-cyan">Pokémon Black 2 & Hacks</span>
+              <span class="badge">Zero Server Uploads</span>
+            </div>
+            <h1 class="pc-hero-title">Play Nintendo DS ROMs <span>right in your browser</span></h1>
+            <p class="pc-hero-desc">
+              Drop any <code>.nds</code>, <code>.dsi</code>, or <code>.zip</code> ROM — including newer hacks like
+              <strong>Pokémon Boundless Black 2</strong> or Blaze Black 2 — with instant boot, auto-saved progress,
+              portable <code>.sav</code> / <code>.dsv</code> support, and a completely separate touch UI on mobile.
+            </p>
+            <div class="pc-hero-cta">
+              <button id="pc-home-open-rom" class="pc-btn pc-btn-primary pc-cta-lg">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 16V4m0 0L8 8m4-4 4 4M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>
+                Choose DS ROM (.nds / .zip)
+              </button>
+              <button id="pc-home-import-sav" class="pc-btn pc-cta-lg">
+                Load Existing Save (.sav / .dsv)
+              </button>
+            </div>
+            <div class="pc-tip-row">
+              <div class="pc-tip">
+                <strong>100% Private</strong>
+                <span>ROMs and saves stay strictly on your device inside browser memory & IndexedDB.</span>
+              </div>
+              <div class="pc-tip">
+                <strong>Portable Saves</strong>
+                <span>Download standard raw 512 KB <code>.sav</code> files compatible with melonDS, DeSmuME & Delta.</span>
+              </div>
+              <div class="pc-tip">
+                <strong>3 DS Cores</strong>
+                <span>Switch between DeSmuME 2015 (no BIOS needed), DeSmuME, and melonDS anytime.</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="pc-library-card">
+            <div class="pc-card-head">
+              <h2>Recent Cartridges & Saves</h2>
+              <span id="pc-library-count" class="badge">0</span>
+            </div>
+            <div id="pc-rom-list" class="pc-rom-list"></div>
+          </div>
+        </section>
+
+        <!-- ACTIVE EMULATOR THEATER -->
+        <section id="pc-theater" class="pc-theater hidden">
+          <div id="pc-screen-bezel" class="pc-screen-bezel">
+            <div id="pc-screen-mount" class="pc-screen-mount"></div>
+          </div>
+
+          <div class="pc-stage-bar">
+            <div class="pc-bar-group">
+              <button id="pc-btn-pause" class="pc-btn" title="Pause / Resume (P)">
+                <span id="pc-btn-pause-label">Pause</span>
+              </button>
+              <button id="pc-btn-ff" class="pc-btn" title="Toggle Fast-Forward (Hold Space)">
+                ⚡ FF
+              </button>
+              <select id="pc-ff-select" class="pc-select" title="Fast-Forward Speed">
+                <option value="1.5">1.5x</option>
+                <option value="2">2x</option>
+                <option value="3">3x</option>
+                <option value="4">4x</option>
+              </select>
+              <button id="pc-btn-mic" class="pc-btn" title="Hold to blow DS Microphone (M)">
+                🎙 Mic
+              </button>
+            </div>
+
+            <div class="pc-bar-group">
+              <select id="pc-layout-select" class="pc-select" title="Dual Screen Layout">
+                <option value="top/bottom">Top / Bottom (Stacked)</option>
+                <option value="bottom/top">Bottom / Top (Swapped)</option>
+                <option value="left/right">Left / Right (Side-by-Side)</option>
+                <option value="right/left">Right / Left (Swapped)</option>
+                <option value="hybrid/top">Large Top Left + Small Bottom Right</option>
+                <option value="hybrid/bottom">Large Bottom Left + Small Top Right</option>
+                <option value="hybrid/top-both">Hybrid Top + Both Small Right</option>
+                <option value="hybrid/bottom-both">Hybrid Bottom + Both Small Right</option>
+                <option value="top only">Top Screen Only</option>
+                <option value="bottom only">Bottom Screen Only</option>
+                <option value="quick switch">Quick Switch (Single)</option>
+              </select>
+              <button id="pc-btn-mute" class="pc-btn pc-btn-icon" title="Mute / Unmute">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+              </button>
+              <button id="pc-btn-shot" class="pc-btn pc-btn-icon" title="Save Screenshot">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              </button>
+              <button id="pc-btn-reset" class="pc-btn pc-btn-icon" title="Restart Console">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+              </button>
+              <button id="pc-btn-exit" class="pc-btn" title="Save & return to library">Library</button>
+            </div>
+
+            <div class="pc-telemetry">
+              <span id="pc-fps-label">0 FPS</span>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- RIGHT STUDIO INSPECTOR PANEL -->
+      <aside id="pc-inspector" class="pc-inspector">
+        <div class="pc-tabs">
+          <button class="pc-tab active" data-tab="saves">Saves</button>
+          <button class="pc-tab" data-tab="cheats">Cheats</button>
+          <button class="pc-tab" data-tab="controls">Controls</button>
+          <button class="pc-tab" data-tab="engine">Engine</button>
+        </div>
+
+        <div class="pc-inspector-body">
+          <!-- TAB 1: SAVES & STATES -->
+          <div data-tab-panel="saves" style="display:flex;flex-direction:column;gap:14px">
+            <div class="pc-section">
+              <div class="pc-section-title">
+                <span>Battery Save (.sav)</span>
+                <span class="badge badge-emerald">Auto-Sync</span>
+              </div>
+              <div id="pc-save-status" style="font-size:12px;color:#cbd5e1;font-family:var(--font-mono)">No save recorded yet</div>
+              <div class="pc-stack-btns">
+                <button id="pc-ins-dl-sav" class="pc-btn pc-btn-primary" data-requires-rom disabled>Download .sav (Portable)</button>
+                <div class="pc-btn-row">
+                  <button id="pc-ins-dl-srm" class="pc-btn" data-requires-rom disabled>Download .srm</button>
+                  <button id="pc-ins-import-sav" class="pc-btn">Import .sav/.dsv</button>
+                </div>
+              </div>
+              <div class="pc-info-note">
+                Save inside the game first (e.g. Pokémon Menu → Save), then download <code>.sav</code> to continue on phone, melonDS, DeSmuME, or Delta. Uploaded DeSmuME <code>.dsv</code> files are converted automatically!
+              </div>
+            </div>
+
+            <div class="pc-section">
+              <div class="pc-section-title">
+                <span>Save States</span>
+                <button id="pc-ins-import-state" class="pc-btn" style="height:22px;padding:0 7px;font-size:10.5px" data-requires-rom disabled>Import .state</button>
+              </div>
+              <div id="pc-state-slots" class="pc-stack-btns"></div>
+              <div class="pc-info-note">Shortcuts: <strong>F5</strong> quick-save Slot 1 · <strong>F8</strong> quick-load Slot 1.</div>
+            </div>
+          </div>
+
+          <!-- TAB 2: CHEATS (Action Replay DS / .cht) -->
+          <div data-tab-panel="cheats" class="hidden" style="display:flex;flex-direction:column;gap:14px">
+            <div class="pc-section">
+              <div class="pc-section-title">
+                <span>Add Cheat Code</span>
+                <span id="pc-cheat-count" class="badge badge-emerald">0/0 on</span>
+              </div>
+              <input id="pc-cheat-name" class="pc-input" type="text" placeholder="Cheat name (e.g. Max Money, Walk Through Walls)" />
+              <textarea id="pc-cheat-code" class="pc-textarea" placeholder="Paste Action Replay DS code (multi-line supported):&#10;94000130 FCFF0000&#10;0223D364 000F423F&#10;D2000000 00000000"></textarea>
+              <div class="pc-btn-row">
+                <button id="pc-btn-add-cheat" class="pc-btn pc-btn-primary">Add Cheat</button>
+                <button id="pc-btn-import-cht" class="pc-btn">Import .cht</button>
+              </div>
+              <div id="pc-cheat-scope-note" class="pc-info-note">
+                Cheats save per game automatically (load a ROM to store under that cartridge, or stage codes now in Global).
+              </div>
+            </div>
+
+            <div class="pc-section">
+              <div class="pc-section-title">
+                <span>Cheat List</span>
+                <div style="display:flex;gap:4px">
+                  <button id="pc-btn-export-cht" class="cheat-mini-btn" title="Export as RetroArch .cht">Export</button>
+                  <button id="pc-btn-disable-cheats" class="cheat-mini-btn" title="Disable all cheats">All Off</button>
+                </div>
+              </div>
+              <div id="pc-cheat-list" class="pc-stack-btns"></div>
+            </div>
+          </div>
+
+          <!-- TAB 3: CONTROLS (Interactive Live Rebinding) -->
+          <div data-tab-panel="controls" class="hidden" style="display:flex;flex-direction:column;gap:14px">
+            <div class="pc-section">
+              <div class="pc-section-title">
+                <span>Keymap Preset</span>
+                <button id="pc-btn-reset-keys" class="cheat-mini-btn">Reset</button>
+              </div>
+              <select id="pc-keymap-preset" class="pc-select" style="width:100%;height:32px">
+                <option value="custom">Custom Mapping</option>
+                <option value="classic">Classic Arrows (Z/X/A/S)</option>
+                <option value="wasd">WASD Gamer (J/K/U/I)</option>
+                <option value="compact">One-Hand Arrows</option>
+              </select>
+              <div class="pc-info-note">
+                Click any key button below, then press the new key on your keyboard. Press <strong>Esc</strong> to cancel. Changes apply <strong>instantly mid-game</strong>!
+              </div>
+            </div>
+
+            <div class="pc-section">
+              <div class="pc-section-title"><span>DS Buttons</span></div>
+              <div id="pc-keymap-ds" class="key-grid"></div>
+            </div>
+
+            <div class="pc-section">
+              <div class="pc-section-title"><span>Studio Shortcuts</span></div>
+              <div id="pc-keymap-shortcuts" class="key-grid"></div>
+              <div class="pc-info-note" style="margin-top:4px">
+                Touch Stylus: <strong>Mouse Click / Drag</strong> · Export <code>.sav</code>: <strong>Ctrl + S</strong>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 3: ENGINE & BIOS -->
+          <div data-tab-panel="engine" class="hidden" style="display:flex;flex-direction:column;gap:14px">
+            <div class="pc-section">
+              <div class="pc-section-title"><span>Emulator Core</span></div>
+              <select id="pc-core-select" class="pc-select" style="width:100%;height:34px">
+                <option value="desmume2015">DeSmuME 2015 (Fast · Zero BIOS needed)</option>
+                <option value="desmume">DeSmuME (Higher Accuracy · Zero BIOS)</option>
+                <option value="melonds">melonDS (Best for New Hacks / DSi+)</option>
+              </select>
+              <div class="pc-info-note">
+                Start with <strong>DeSmuME 2015</strong> for instant boot. If a newer ROM hack freezes or glitches graphically, switch to <strong>melonDS</strong> (uploading DS BIOS files below boosts compatibility!).
+              </div>
+            </div>
+
+            <div class="pc-section">
+              <div class="pc-section-title">
+                <span>Screen Orientation</span>
+                <span class="badge badge-cyan">Live</span>
+              </div>
+              <div id="pc-layout-grid" class="layout-grid"></div>
+              <div class="layout-sub-controls">
+                <label class="layout-sub-field">
+                  <span>Hybrid Size Ratio</span>
+                  <select id="pc-hybrid-ratio" class="pc-select">
+                    <option value="2:1">2:1 Balanced</option>
+                    <option value="3:1">3:1 Max Main</option>
+                  </select>
+                </label>
+                <label class="layout-sub-field">
+                  <span>Screen Gap</span>
+                  <select id="pc-screen-gap" class="pc-select">
+                    <option value="0">None (0px)</option>
+                    <option value="16">Compact</option>
+                    <option value="32">Standard</option>
+                    <option value="64">Wide</option>
+                    <option value="90">DS Hinge</option>
+                  </select>
+                </label>
+              </div>
+              <label class="layout-sub-field">
+                <span>Book Rotation</span>
+                <select id="pc-rotation-select" class="pc-select">
+                  <option value="0">0° Normal</option>
+                  <option value="90">90° Right (Book Mode)</option>
+                  <option value="180">180° Flipped</option>
+                  <option value="270">270° Left (Book Mode)</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="pc-section">
+              <div class="pc-section-title"><span>Audio & Display</span></div>
+              <div class="field-row">
+                <span>Volume</span>
+                <input id="pc-volume-slider" type="range" min="0" max="100" value="70" />
+              </div>
+              <div class="field-row">
+                <span>Smooth Filtering</span>
+                <button id="pc-toggle-smooth" class="toggle" aria-label="Toggle smooth video filtering"></button>
+              </div>
+              <div class="field-row">
+                <span>Cache ROMs Locally</span>
+                <button id="pc-toggle-cache" class="toggle on" aria-label="Toggle caching ROMs in browser"></button>
+              </div>
+            </div>
+
+            <div class="pc-section">
+              <div class="pc-section-title"><span>Optional DS BIOS (melonDS)</span></div>
+              <div id="pc-bios-list" class="pc-stack-btns"></div>
+              <div class="pc-info-note">
+                No BIOS files are bundled. Supply your own legally dumped <code>bios7.bin</code>, <code>bios9.bin</code>, and <code>firmware.bin</code> if desired.
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!--                  DEDICATED MOBILE HANDHELD SHELL                      -->
+  <!-- ===================================================================== -->
+  <div id="mobile-shell" class="mobile-only">
+    <!-- MOBILE HOME (POCKET LIBRARY) -->
+    <section id="mob-home" class="mob-home">
+      <header class="mob-home-header">
+        <div class="mob-home-brand">
+          <div class="pc-brand-mark"><span></span><span></span></div>
+          <div>
+            <div class="mob-home-title">DualScreen DS</div>
+            <div class="mob-home-sub">Pocket Handheld</div>
+          </div>
+        </div>
+        <button id="mob-home-settings" class="mob-icon-btn" aria-label="Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </header>
+
+      <div class="mob-home-scroll">
+        <div class="mob-launch-card">
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <span class="badge badge-emerald">Touch Deck UI</span>
+            <span class="badge badge-cyan">Pokémon Hacks Ready</span>
+          </div>
+          <h1>Pocket DS, anywhere.</h1>
+          <p>Load your own <code>.nds</code> or <code>.zip</code> ROMs with a real tactile D-pad, thumb-rolling ABXY, and one-tap <code>.sav</code> backups.</p>
+          <button id="mob-home-open-rom" class="mob-btn-primary">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 16V4m0 0L8 8m4-4 4 4M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>
+            Load DS ROM (.nds / .zip)
+          </button>
+          <button id="mob-home-import-sav" class="mob-btn-secondary">
+            Import Save File (.sav / .dsv)
+          </button>
+        </div>
+
+        <div class="mob-section-label">Your Saved Library</div>
+        <div id="mob-rom-list" style="display:flex;flex-direction:column;gap:8px"></div>
+      </div>
+    </section>
+
+    <!-- MOBILE ACTIVE HANDHELD CONSOLE -->
+    <section id="mob-console" class="mob-console hidden">
+      <div class="mob-status-bar">
+        <div class="mob-led-group">
+          <span id="mob-power-led" class="mob-power-led"></span>
+          <span id="mob-game-label" class="mob-game-label">DualScreen DS</span>
+        </div>
+        <div class="mob-status-right">
+          <span id="mob-fps-label" class="mob-fps">0 FPS</span>
+          <button id="mob-top-menu" class="mob-icon-btn" aria-label="Console Menu">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="mob-screen-shell">
+        <div id="mob-screen-mount" class="mob-screen-mount"></div>
+      </div>
+
+      <!-- Center Hinge Quick Strip -->
+      <div class="mob-hinge-bar">
+        <button id="mob-hinge-save" class="hinge-btn">SAVE</button>
+        <button id="mob-hinge-load" class="hinge-btn">LOAD</button>
+        <button id="mob-hinge-ff" class="hinge-btn">⚡ FF</button>
+        <button class="hinge-btn" data-ds-btn="MIC">MIC</button>
+        <button id="mob-hinge-layout" class="hinge-btn">VIEW</button>
+        <button id="mob-hinge-menu" class="hinge-btn">MENU</button>
+      </div>
+
+      <!-- Tactile DS Controller Deck (shifts to side wings in Landscape!) -->
+      <div class="mob-deck">
+        <button class="ds-shoulder shoulder-l" data-ds-btn="L">L</button>
+        <div class="mob-speaker" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span>
+          <span></span><span></span><span></span><span></span><span></span>
+          <span></span><span></span><span></span><span></span><span></span>
+        </div>
+        <button class="ds-shoulder shoulder-r" data-ds-btn="R">R</button>
+
+        <!-- 8-Way Sliding Cross D-Pad -->
+        <div id="mob-dpad-zone" class="mob-dpad-zone" aria-label="D-Pad">
+          <div class="ds-dpad">
+            <div class="dpad-arm dpad-v"></div>
+            <div class="dpad-arm dpad-h"></div>
+            <div class="dpad-center"></div>
+            <div class="dpad-dir dpad-up">▲</div>
+            <div class="dpad-dir dpad-down">▼</div>
+            <div class="dpad-dir dpad-left">◀</div>
+            <div class="dpad-dir dpad-right">▶</div>
+          </div>
+        </div>
+
+        <!-- Multi-Touch ABXY Diamond -->
+        <div id="mob-abxy-zone" class="mob-abxy-zone" aria-label="ABXY Buttons">
+          <div class="ds-face btn-x">X</div>
+          <div class="ds-face btn-y">Y</div>
+          <div class="ds-face btn-a">A</div>
+          <div class="ds-face btn-b">B</div>
+        </div>
+
+        <div class="mob-sys-btns">
+          <button class="ds-pill-btn" data-ds-btn="SELECT">
+            <span class="ds-pill-cap"></span>
+            <span>SELECT</span>
+          </button>
+          <button class="ds-pill-btn" data-ds-btn="START">
+            <span class="ds-pill-cap"></span>
+            <span>START</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Mobile Slide-Up Bottom Sheet Menu -->
+    <div id="mob-sheet-backdrop" class="mob-sheet-backdrop hidden">
+      <div class="mob-sheet">
+        <div class="mob-sheet-handle"></div>
+        <div class="mob-sheet-head">
+          <h3>Handheld Menu</h3>
+          <button id="mob-sheet-close" class="mob-icon-btn" aria-label="Close">✕</button>
+        </div>
+        <div class="mob-sheet-body">
+          <div id="mob-save-status" style="font-size:12px;color:#34d399;font-family:var(--font-mono)">No save recorded yet</div>
+
+          <div class="mob-action-grid">
+            <button id="mob-sheet-open-rom" class="mob-tile accent">
+              <strong>Open ROM</strong>
+              <span>.nds, .dsi, .zip</span>
+            </button>
+            <button id="mob-sheet-dl-sav" class="mob-tile accent" data-requires-rom disabled>
+              <strong>Download .sav</strong>
+              <span>Portable game save</span>
+            </button>
+            <button id="mob-sheet-import-sav" class="mob-tile">
+              <strong>Import Save</strong>
+              <span>.sav / .srm / .dsv</span>
+            </button>
+            <button id="mob-sheet-mute" class="mob-tile">
+              <strong>Toggle Audio</strong>
+              <span>Mute or unmute sound</span>
+            </button>
+          </div>
+
+          <div class="mob-section-label">Save State Slots</div>
+          <div id="mob-state-slots" style="display:flex;flex-direction:column;gap:7px"></div>
+
+          <div class="mob-section-label" style="display:flex;align-items:center;justify-content:space-between">
+            <span>Cheats (Action Replay DS)</span>
+            <button id="mob-btn-import-cht" class="cheat-mini-btn">Import .cht</button>
+          </div>
+          <div class="pc-section" style="padding:10px;gap:8px">
+            <input id="mob-cheat-name" class="pc-input" type="text" placeholder="Cheat name (e.g. Rare Candy x99)" />
+            <textarea id="mob-cheat-code" class="pc-textarea" style="min-height:54px" placeholder="Paste AR DS code (multi-line OK)"></textarea>
+            <button id="mob-btn-add-cheat" class="pc-btn pc-btn-primary" style="width:100%">Add & Enable Cheat</button>
+            <div id="mob-cheat-list" class="pc-stack-btns"></div>
+          </div>
+
+          <div class="mob-section-label">Console Settings</div>
+          <div class="mob-setting-row">
+            <span>Core</span>
+            <select id="mob-core-select" class="pc-select">
+              <option value="desmume2015">DeSmuME 2015</option>
+              <option value="desmume">DeSmuME</option>
+              <option value="melonds">melonDS</option>
+            </select>
+          </div>
+          <div class="mob-section-label">Screen Orientation</div>
+          <div id="mob-layout-grid" class="layout-grid"></div>
+          <div class="mob-setting-row">
+            <span>Screen Layout</span>
+            <select id="mob-layout-select" class="pc-select">
+              <option value="top/bottom">Top / Bottom</option>
+              <option value="bottom/top">Bottom / Top</option>
+              <option value="left/right">Left / Right</option>
+              <option value="right/left">Right / Left</option>
+              <option value="hybrid/top">Big Top L + Small Bot R</option>
+              <option value="hybrid/bottom">Big Bot L + Small Top R</option>
+              <option value="hybrid/top-both">Hybrid Top (Both Small)</option>
+              <option value="hybrid/bottom-both">Hybrid Bot (Both Small)</option>
+              <option value="top only">Top Only</option>
+              <option value="bottom only">Bottom Only</option>
+              <option value="quick switch">Quick Switch</option>
+            </select>
+          </div>
+          <div class="mob-setting-row">
+            <span>Hybrid Size Ratio</span>
+            <select id="mob-hybrid-ratio" class="pc-select">
+              <option value="2:1">2:1 Balanced</option>
+              <option value="3:1">3:1 Max Main</option>
+            </select>
+          </div>
+          <div class="mob-setting-row">
+            <span>Screen Gap</span>
+            <select id="mob-screen-gap" class="pc-select">
+              <option value="0">0px</option>
+              <option value="16">Compact</option>
+              <option value="32">Standard</option>
+              <option value="64">Wide</option>
+              <option value="90">DS Hinge</option>
+            </select>
+          </div>
+          <div class="mob-setting-row">
+            <span>Rotation</span>
+            <select id="mob-rotation-select" class="pc-select">
+              <option value="0">0°</option>
+              <option value="90">90°</option>
+              <option value="180">180°</option>
+              <option value="270">270°</option>
+            </select>
+          </div>
+          <div class="mob-setting-row">
+            <span>Vibration Haptics</span>
+            <button id="mob-toggle-haptics" class="toggle on" aria-label="Toggle Haptics"></button>
+          </div>
+          <div class="mob-setting-row">
+            <span>Smooth Filtering</span>
+            <button id="mob-toggle-smooth" class="toggle" aria-label="Toggle Smooth Video"></button>
+          </div>
+          <div class="mob-setting-row">
+            <span>UI Mode</span>
+            <div class="segmented">
+              <button data-ui-mode="auto">Auto</button>
+              <button data-ui-mode="desktop">PC</button>
+              <button data-ui-mode="mobile">Mobile</button>
+            </div>
+          </div>
+
+          <div class="mob-action-grid" style="margin-top:4px">
+            <button id="mob-sheet-reset" class="mob-tile" data-requires-rom disabled>
+              <strong>Restart Game</strong>
+              <span>Reboot cartridge</span>
+            </button>
+            <button id="mob-sheet-exit" class="mob-tile" data-requires-rom disabled>
+              <strong>Exit to Library</strong>
+              <span>Auto-saves progress</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Global Drag & Drop Overlay (PC) -->
+  <div id="drop-overlay" class="hidden">
+    <div class="drop-overlay-box">
+      <h3>Drop your DS ROM, Save, or Cheat File</h3>
+      <p>Supports <code>.nds</code>, <code>.dsi</code>, <code>.zip</code>, <code>.sav</code> / <code>.srm</code> / <code>.dsv</code>, and <code>.cht</code></p>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toast-container"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
