@@ -571,6 +571,14 @@
         currentBiosBlobUrls = [];
       }
 
+      // Cross-realm safe check: the File/Blob comes from the parent window, so
+      // `instanceof Blob` is false inside this iframe (different Blob constructor).
+      function isBlobLike(x) {
+        if (!x || typeof x !== "object") return false;
+        const tag = Object.prototype.toString.call(x);
+        return tag === "[object File]" || tag === "[object Blob]";
+      }
+
       function bootEmulator(cfg) {
         try {
           pendingCore = cfg.core || "desmume2015";
@@ -588,7 +596,7 @@
           bootStatus.textContent = `Loading ${pendingCore} WASM core & ROM…`;
 
           // Create Blob URL from uploaded File or Uint8Array
-          if (cfg.romFile instanceof Blob) {
+          if (isBlobLike(cfg.romFile)) {
             currentRomBlobUrl = URL.createObjectURL(cfg.romFile);
           } else if (cfg.romBytes) {
             const blob = new Blob([cfg.romBytes], { type: "application/octet-stream" });
@@ -602,7 +610,7 @@
           if (cfg.biosFiles && typeof cfg.biosFiles === "object") {
             for (const [name, data] of Object.entries(cfg.biosFiles)) {
               if (!data) continue;
-              const blob = data instanceof Blob ? data : new Blob([data], { type: "application/octet-stream" });
+              const blob = isBlobLike(data) ? data : new Blob([data], { type: "application/octet-stream" });
               const url = URL.createObjectURL(blob);
               currentBiosBlobUrls.push(url);
               externalFiles[`/home/web_user/retroarch/userdata/system/${name}`] = url;
