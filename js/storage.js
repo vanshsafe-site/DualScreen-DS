@@ -238,6 +238,7 @@ const DEFAULT_PREFS = {
   volume: 0.7,
   muted: false,
   smoothVideo: false,
+  frameskip: "0",         // "0" | "1" | "2" | "3"
   haptics: true,
   cacheRoms: true,
   inspectorOpen: true
